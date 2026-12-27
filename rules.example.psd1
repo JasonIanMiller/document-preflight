@@ -25,7 +25,8 @@
 
     # How tailored documents must be named. Change "Sample_Alex" to your name, and keep
     # the four labels: type, company, role, and version. The tool looks for the types
-    # Resume and CoverLetter by name, so keep those two.
+    # Resume and CoverLetter by name, so keep those two. A type you add to Masters or
+    # TypeHints must be listed here too.
     # Company and role can't contain underscores, spaces, or parentheses, so
     # "... - Copy.docx" and "... (1).docx" fail. Versions start at _v2.
     FileNamePattern    = '^Sample_Alex_(?<type>Resume|CoverLetter|ThankYou)_(?<company>[^_\s()]+)_(?<role>[^_\s()]+)(_v(?<version>[2-9]|[1-9]\d+))?\.docx$'

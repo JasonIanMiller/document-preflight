@@ -35,6 +35,26 @@ function Import-Rules([string]$Path) {
         'CompanyAliases', 'SignOffPattern', 'WordTimeoutSeconds', 'KeepReports'
     $missing = @($required | Where-Object { -not $rules.ContainsKey($_) })
     if ($missing.Count) { throw "rules.psd1 is missing: $($missing -join ', ')" }
+    # PowerShell joins a list into one long pattern that matches nothing, so a word check would always pass.
+    $lists = @('FileNamePattern', 'DatedLinePattern', 'MonthPattern', 'SignOffPattern' | Where-Object { $rules[$_] -is [Collections.ICollection] })
+    foreach ($k in 'TypeHints', 'BannedText', 'Placeholders', 'WatchText') {
+        foreach ($r in $rules[$k]) { if ($r.Pattern -is [Collections.ICollection]) { $lists += $k; break } }
+    }
+    if ($lists.Count) { throw "rules.psd1 has a list where one pattern belongs, in $($lists -join ', ')." }
+    # A file type with no pattern would match every name.
+    foreach ($h in $rules.TypeHints) {
+        if (-not $h.Type -or -not $h.Pattern) { throw 'rules.psd1 has an entry without a Type or a Pattern, in TypeHints.' }
+    }
+    # A resume with the wrong type, or none, would skip its layout checks and could pass.
+    if ($rules.FileNamePattern -notmatch '\(\?<type>') { throw 'rules.psd1 has no type label in FileNamePattern. The tool needs it to tell what each file is.' }
+    # An empty one would match every line, so a split job could pass the page-break check.
+    if (-not $rules.DatedLinePattern) { throw 'rules.psd1 has an empty DatedLinePattern. The tool needs it to tell where each job starts.' }
+    # The types are your own, so a misspelled one can be caught only when FileNamePattern lists them.
+    $types = [regex]::Match($rules.FileNamePattern, '\(\?<type>([\w|-]+)\)').Groups[1].Value
+    if ($types) {
+        $odd = @(@($rules.Masters.Keys) + @($rules.TypeHints | ForEach-Object { $_.Type }) | Where-Object { $_ -and $_ -notin $types.Split('|') } | Select-Object -Unique)
+        if ($odd.Count) { throw "rules.psd1 has a file type that isn't in FileNamePattern: $($odd -join ', ')." }
+    }
     $patterns = @($rules.FileNamePattern, $rules.DatedLinePattern, $rules.MonthPattern, $rules.SignOffPattern)
     $patterns += @($rules.TypeHints | ForEach-Object { $_.Pattern })
     $patterns += @($rules.BannedText | ForEach-Object { $_.Pattern })
@@ -618,8 +638,15 @@ function Test-HeaderMatch($Info, [string]$Path, $Doc, $Rules, [string[]]$Selecte
     return New-Check '7' $name 'fail' $f $note
 }
 
+# A blank pattern matches every line, so blank entries are skipped. A mistyped entry, such as
+# a plain word, has no pattern at all. It stays and flags every line, so the mistake shows.
+# '' goes first in the comparison: the other way around, PowerShell takes an unquoted 0 for a blank.
+function Select-Entries($List) { return @($List | Where-Object { $_ -and '' -ne $_.Pattern }) }
+
 function Test-PatternList($Doc, [string]$Id, [string]$Name, $List) {
-    $f = foreach ($r in $List) { Find-Pattern $Doc $r.Pattern ([bool]$r['CaseSensitive']) "$($r.Name)." $null }
+    $entries = @(Select-Entries $List)
+    if (-not $entries.Count) { return New-Check $Id $Name 'na' $null 'The rules turn this off.' }
+    $f = foreach ($r in $entries) { Find-Pattern $Doc $r.Pattern ([bool]$r['CaseSensitive']) "$($r.Name)." $null }
     return New-Result $Id $Name 'fail' $f
 }
 
@@ -644,8 +671,11 @@ function Test-RepeatedVerbs($Doc, $Rules) {
     return New-Result 'W1' 'Bullets that start with the same verb' 'warn' $f
 }
 
+# A rule with nothing left in it turns its check off, here and in the next three.
 function Test-WatchText($Doc, $Rules) {
-    $f = foreach ($w in $Rules.WatchText) {
+    $entries = @(Select-Entries $Rules.WatchText)
+    if (-not $entries.Count) { return New-Check 'W2' 'Words to double-check' 'na' $null 'The rules turn this off.' }
+    $f = foreach ($w in $entries) {
         foreach ($p in $Doc.Paras) {
             $t = $p.Text
             foreach ($e in $w['Exempt']) { $t = [regex]::Replace($t, [regex]::Escape($e), '', 'IgnoreCase') }
@@ -668,14 +698,16 @@ function Test-Months($Doc, $Rules) {
 }
 
 function Test-NumberWords($Doc, $Rules) {
-    if (-not @($Rules.NumberWords).Count) { return New-Check 'W4' 'Numbers written as words' 'na' $null 'The rules turn this off.' }
-    $pattern = '\b(' + (($Rules.NumberWords | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\b'
+    $words = @($Rules.NumberWords | Where-Object { $_ })
+    if (-not $words.Count) { return New-Check 'W4' 'Numbers written as words' 'na' $null 'The rules turn this off.' }
+    $pattern = '\b(' + (($words | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\b'
     return New-Result 'W4' 'Numbers written as words' 'warn' (Find-Pattern $Doc $pattern $false 'A number written as a word.' $null)
 }
 
 function Test-British($Doc, $Rules) {
-    if (-not @($Rules.BritishSpellings).Count) { return New-Check 'W5' 'British spellings' 'na' $null 'The rules turn this off.' }
-    $parts = foreach ($s in $Rules.BritishSpellings) { if ($s.EndsWith('$')) { $s.TrimEnd('$') + '\b' } else { $s + '\w*' } }
+    $words = @($Rules.BritishSpellings | Where-Object { $_ })
+    if (-not $words.Count) { return New-Check 'W5' 'British spellings' 'na' $null 'The rules turn this off.' }
+    $parts = foreach ($s in $words) { if ($s.EndsWith('$')) { $s.TrimEnd('$') + '\b' } else { $s + '\w*' } }
     $pattern = '\b(?:' + ($parts -join '|') + ')'
     return New-Result 'W5' 'British spellings' 'warn' (Find-Pattern $Doc $pattern $false 'British spelling.' $null)
 }

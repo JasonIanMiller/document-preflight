@@ -115,12 +115,12 @@ a pass.
 
 ## What was tested
 
-On December 23, 2026, on Windows 11 with Word 16.0.20625 and Windows PowerShell 5.1:
+On December 26, 2026, on Windows 11 with Word 16.0.20625 and Windows PowerShell 5.1:
 
-- **This folder's 85 tests**, which build made-up documents and plant one fault in each.
-  They cover every check above, a missing or broken rules file, a document that is open
-  elsewhere, a Word that can't start or stops responding, and installing and uninstalling
-  in a temporary folder.
+- **This folder's 106 tests**, which build made-up documents and plant one fault in each.
+  They cover every check above, a missing or broken rules file, rules left blank or mistyped,
+  a document that is open elsewhere, a Word that can't start or stops responding, and
+  installing and uninstalling in a temporary folder.
 - **A fresh Git copy** with Windows line endings and every file marked as downloaded.
 
 **Not tested with this public copy:** a real résumé, the real Send To menu, the copy button,
@@ -132,7 +132,7 @@ Run the tests with:
 powershell -ExecutionPolicy Bypass -File tests\Test-Preflight.ps1
 ```
 
-They take about a minute and work in a temporary folder. They start several hidden copies
+They take one to two minutes and work in a temporary folder. They start several hidden copies
 of Word and freeze one on purpose, but leave any Word window you have open alone.
 
 ## Remove it

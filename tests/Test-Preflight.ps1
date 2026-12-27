@@ -327,6 +327,9 @@ Add-Case 'warn-company' 'CoverLetter' @() $null 'Sample_Alex_CoverLetter_Nowhere
 # An emptied list must turn its check off, not flag every line.
 Add-Case 'empty-lists-r' 'Resume' @() { Edit-Paragraph 'Example Bakery' '2012' 'June 2012'; Add-Text $bullet ' TODO synergy guru organised three' } -RulesName 'empty'
 Add-Case 'empty-lists-c' 'CoverLetter' @() { Add-Text 'At Acme Robotics' ' TODO synergy guru organised three' } -RulesName 'empty'
+# A blank entry ('') must be ignored. With nothing else in the list, the check is off.
+Add-Case 'blank-only' 'Resume' @() { Edit-Paragraph 'Example Bakery' '2012' 'June 2012'; Add-Text $bullet ' TODO synergy guru organised three' } -RulesName 'blank-only'
+Add-Case 'blank-mixed' 'CoverLetter' @('8', '9') { Add-Text 'At Acme Robotics' ' TODO synergy guru organised three' } -RulesName 'blank-mixed' -Warn 'W2', 'W4', 'W5'
 
 # ---------------------------------------------------------------------------
 # Setup
@@ -351,9 +354,26 @@ $Tool = if ($useWord) { $Root } else { $brokenWord }
 $exampleText = [IO.File]::ReadAllText($Example)
 $empty = $exampleText
 foreach ($k in 'BannedText', 'Placeholders', 'WatchText', 'NumberWords', 'BritishSpellings') { $empty = Edit-Text $empty "(?ms)^    $k = @\(.*?^    \)" "    $k = @()" }
+$blank = $mixed = $wrongWord = $wrongKey = $wrongNumber = $exampleText
+foreach ($k in 'BannedText', 'Placeholders', 'WatchText') {
+    $blank = Edit-Text $blank "(?ms)^    $k = @\(.*?^    \)" "    $k = @(@{ Name = 'Blank'; Pattern = '' })"
+    $mixed = Edit-Text $mixed "(?m)^    $k = @\(" "    $k = @(`n        @{ Name = 'Blank'; Pattern = '' }"
+    $wrongWord = Edit-Text $wrongWord "(?m)^    $k = @\(" "    $k = @(`n        'guru'"
+    $wrongKey = Edit-Text $wrongKey "(?m)^    $k = @\(" "    $k = @(`n        @{ Name = 'Wrong key'; Patern = 'guru' }"
+    $wrongNumber = Edit-Text $wrongNumber "(?m)^    $k = @\(" "    $k = @(`n        @{ Name = 'Wrong number'; Pattern = 0 }"
+}
+foreach ($k in 'NumberWords', 'BritishSpellings') {
+    $blank = Edit-Text $blank "(?ms)^    $k = @\(.*?^    \)" "    $k = @('')"
+    $mixed = Edit-Text $mixed "(?m)^    $k = @\(" "    $k = @(`n        ''"
+}
 $variants = @{
     'no-bold' = Edit-Text $exampleText 'AllowBold = \$true' 'AllowBold = $$false'
     'empty'   = Edit-Text $empty "(?m)^    MonthPattern = '.*'" "    MonthPattern = ''"
+    'blank-only'  = Edit-Text $blank "(?m)^    MonthPattern = '.*'" "    MonthPattern = ''"
+    'blank-mixed' = $mixed
+    'wrong-word'  = $wrongWord
+    'wrong-key'   = $wrongKey
+    'wrong-number' = $wrongNumber
     'typo-1'  = Edit-Text $exampleText 'MaxPages = 2' 'MaxPages = = 2'
     'typo-2'  = Edit-Text $exampleText "RuleLineColor = 'BFBFBF'" 'RuleLineColor = BFBFBF'
     'typo-3'  = Edit-Text $exampleText "RuleLineColor = 'BFBFBF'" "RuleLineColor = 'BFBFBF"
@@ -362,6 +382,16 @@ $variants = @{
     'short'   = Edit-Text $exampleText 'WordTimeoutSeconds = \d+' 'WordTimeoutSeconds = 6'
     'heading' = Edit-Text $exampleText "'VOLUNTEER WORK'" "'AWARDS'"
     'missing' = Edit-Text $exampleText "(?m)^    HeaderLineNumber = 2" ''
+    'list-setting' = Edit-Text $exampleText "(?m)^    MonthPattern = ('.*')" "    MonthPattern = @(`$1, 'Spring')"
+    'list-entry'   = Edit-Text $exampleText "Pattern = '\\bgurus\?\\b'" "Pattern = @('\bguru\b', '\bninja\b')"
+    'type-pattern' = Edit-Text $exampleText "(Type = 'ThankYou';\s+)Pattern" '$1Patern'
+    'type-name'    = Edit-Text $exampleText "Type = 'Resume';" "Typ = 'Resume';"
+    'type-hint'    = Edit-Text $exampleText "Type = 'Resume';" "Type = 'Resme';"
+    'type-master'  = Edit-Text $exampleText "Resume      = 'Alex" "Resme       = 'Alex"
+    'no-names'     = Edit-Text $exampleText "(?m)^    FileNamePattern    = '.*'" "    FileNamePattern    = ''"
+    'no-label'     = Edit-Text $exampleText '\(\?<type>' '('
+    'no-dated'     = Edit-Text $exampleText "(?m)^    DatedLinePattern = '.*'" "    DatedLinePattern = ''"
+    'own-type'     = Edit-Text (Edit-Text $exampleText '\|ThankYou\)' '|ThankYou|Portfolio)') "(?m)^    TypeHints = @\(" "    TypeHints = @(`n        @{ Type = 'Portfolio'; Pattern = 'Portfolio' }"
 }
 $ruleFiles = @{ example = $Example }
 foreach ($k in $variants.Keys) { $ruleFiles[$k] = Join-Path $Data "$k.psd1"; [IO.File]::WriteAllText($ruleFiles[$k], $variants[$k]) }
@@ -420,6 +450,29 @@ try {
     Assert ($got['Sample_Alex_CoverLetter_Example-Foods_Kitchen-Manager.docx'].Last -eq $closing) 'the last paragraph of a cover letter' ''
 
     # -----------------------------------------------------------------------
+    'Rules that are emptied or left blank'
+    # -----------------------------------------------------------------------
+    foreach ($id in 'empty-lists-r', 'blank-only') {
+        $checks = $got[($cases | Where-Object { $_.Id -eq $id }).Name].Checks
+        $state = @($checks | Where-Object { $_.Id -in '8', '9', 'W2', 'W3', 'W4', 'W5' } | ForEach-Object { "$($_.Id)=$($_.Status)" }) -join ', '
+        Assert ($state -eq '8=na, 9=na, W2=na, W3=na, W4=na, W5=na') "${id}: all six checks are off ($state)" ''
+    }
+    $checks = $got[($cases | Where-Object { $_.Id -eq 'blank-mixed' }).Name].Checks
+    $state = @($checks | Where-Object { $_.Id -in '8', '9', 'W2', 'W4', 'W5' } | ForEach-Object { "$($_.Id)=$(@($_.Findings).Count)" }) -join ', '
+    Assert ($state -eq '8=1, 9=1, W2=1, W4=1, W5=1') "blank-mixed: only the real words are found, once each ($state)" ''
+    # A mistyped entry next to correct ones. If it were skipped, a word you listed would go unchecked
+    # and the report would call it a pass. The resume has no faults, so any finding is the mistake showing.
+    # PowerShell can take an unquoted 0 for a blank. The resume has zeros in it, so that one shows too.
+    $wrong = [ordered]@{ 'wrong-word' = 'a plain word in place of an entry'; 'wrong-key' = 'an entry with "Pattern" misspelled'; 'wrong-number' = 'an unquoted 0 as the pattern' }
+    $wrongRuns = @(foreach ($k in $wrong.Keys) { Start-Tool $k @($cases[0].Path) $ruleFiles[$k] $brokenWord })
+    $i = 0
+    foreach ($k in $wrong.Keys) {
+        $o = @(Wait-Tool $wrongRuns[$i++])
+        $state = @($o[0].Checks | Where-Object { $_.Id -in '8', '9', 'W2' } | ForEach-Object { "$($_.Id)=$($_.Status)" }) -join ', '
+        Assert ($state -eq '8=fail, 9=fail, W2=warn') "$($wrong[$k]): the mistake shows in the report ($state)" ''
+    }
+
+    # -----------------------------------------------------------------------
     'Copy for Claude'
     # -----------------------------------------------------------------------
     function Get-CopyText([string]$Label) {
@@ -465,6 +518,32 @@ try {
     }
     [void](Wait-Tool (Start-Tool 'missing' @($cases[0].Path) $ruleFiles['missing']))
     Assert ((Get-Report 'missing') -match 'rules\.psd1 is missing: HeaderLineNumber') 'a missing setting: the report names it' ''
+    # These would otherwise pass unseen: a list matches nothing, a file type with no pattern matches
+    # every name, and a resume with the wrong type skips its layout checks.
+    $guards = [ordered]@{
+        'list-setting' = @('a list in place of a pattern', 'has a list where one pattern belongs, in MonthPattern\.')
+        'list-entry'   = @("a list as an entry's pattern", 'has a list where one pattern belongs, in WatchText\.')
+        'type-pattern' = @('a file type with "Pattern" misspelled', 'has an entry without a Type or a Pattern, in TypeHints\.')
+        'type-name'    = @('a file type with "Type" misspelled', 'has an entry without a Type or a Pattern, in TypeHints\.')
+        'type-hint'    = @('a misspelled type in TypeHints', 'has a file type that isn&#39;t in FileNamePattern: Resme\.')
+        'type-master'  = @('a misspelled type in Masters', 'has a file type that isn&#39;t in FileNamePattern: Resme\.')
+        'no-names'     = @('an empty file name rule', 'has no type label in FileNamePattern\.')
+        'no-label'     = @('a file name rule without its type label', 'has no type label in FileNamePattern\.')
+        'no-dated'     = @('an empty dated line rule', 'has an empty DatedLinePattern\.')
+    }
+    $guardRuns = @(foreach ($k in @($guards.Keys) + 'own-type') { Start-Tool $k @($letter) $ruleFiles[$k] $brokenWord })
+    $o = @(foreach ($run in $guardRuns) { Wait-Tool $run })
+    foreach ($k in $guards.Keys) { Assert ((Get-Report $k) -match "problem in rules\.psd1\. rules\.psd1 $($guards[$k][1])") "$($guards[$k][0]): the report names the setting" '' }
+    Assert ((Get-Report 'own-type') -notmatch 'problem in rules\.psd1' -and $o[-1].Type -eq 'CoverLetter') 'a file type of your own is accepted' ''
+    # A script's line number would send you to the wrong file.
+    $scriptLine = '\(line \d+ of [^)]*\)'
+    $extra = @(foreach ($k in @($typos.Keys) + 'missing' + @($guards.Keys)) { if ((Get-Report $k) -match $scriptLine) { "${k}: $($Matches[0])" } })
+    Assert (-not $extra.Count) "every problem in the rules file: the report doesn't name a script line" ($extra -join '; ')
+    $faulty = Join-Path $Data 'faulty script'
+    Copy-Scripts $faulty
+    [IO.File]::AppendAllText((Join-Path $faulty 'Preflight.Checks.ps1'), "`nthrow 'Planted fault.'`n")
+    [void](Wait-Tool (Start-Tool 'faulty' @($letter) $Example $faulty))
+    Assert ((Get-Report 'faulty') -match 'Planted fault\. \(line \d+ of Preflight\.Checks\.ps1\)') 'a fault in a script: the report still names the script line' ''
     if ($useWord) {
         $o = @(Wait-Tool (Start-Tool 'heading' @($cases[0].Path) $ruleFiles['heading']))
         $c = @($o[0].Checks | Where-Object { $_.Id -eq '2' })[0]
@@ -530,7 +609,9 @@ try {
     $x = Invoke-Script 'install.ps1'
     Assert ($x.Code -eq 0 -and @(Get-ChildItem -LiteralPath $sendTo).Count -eq 1) 'installing again is safe' $x.Text
     [void](Start-FromShortcut 'shortcut-1')
-    Assert ((Get-Report 'shortcut-1') -match 'Copy rules\.example\.psd1') 'without rules.psd1, the report says how to make one' ''
+    $h = Get-Report 'shortcut-1'
+    Assert ($h -match 'Copy rules\.example\.psd1') 'without rules.psd1, the report says how to make one' ''
+    Assert ($h -and $h -notmatch $scriptLine) "without rules.psd1, the report doesn't name a script line" "$([regex]::Match($h, $scriptLine))"
     Copy-Item -LiteralPath $Example -Destination (Join-Path $mine 'rules.psd1')
     $o = @(Start-FromShortcut 'shortcut-2')
     Assert ($o.Count -eq 1 -and $o[0].Status -eq 'pass') 'with a copy of the example, the shortcut checks a document' ($o | ConvertTo-Json -Depth 3)

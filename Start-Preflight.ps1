@@ -296,10 +296,11 @@ function Invoke-Preflight([string[]]$Files, $Rules) {
 }
 
 $keep = 20
+$badRules = $false
 try {
     . (Join-Path $PSScriptRoot 'Preflight.Checks.ps1')
-    if (-not (Test-Path -LiteralPath $RulesFile)) { throw 'rules.psd1 is missing. Copy rules.example.psd1, name the copy rules.psd1, and put your own rules in it.' }
-    try { $rules = Import-Rules $RulesFile } catch { throw "There's a problem in rules.psd1. $($_.Exception.Message)" }
+    if (-not (Test-Path -LiteralPath $RulesFile)) { $badRules = $true; throw 'rules.psd1 is missing. Copy rules.example.psd1, name the copy rules.psd1, and put your own rules in it.' }
+    try { $rules = Import-Rules $RulesFile } catch { $badRules = $true; throw "There's a problem in rules.psd1. $($_.Exception.Message)" }
     $keep = $rules.KeepReports
     $results = @(Invoke-Preflight $Path $rules)
     $problem = if (-not $results.Count) { 'No files were passed in. Select one or more .docx files, then right-click > Send to > Preflight Check.' }
@@ -319,7 +320,9 @@ try {
     }
 } catch {
     # The window is hidden, so a failure has to reach the report or a message box.
-    $html = New-Report @() "$($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber) of $(Split-Path $_.InvocationInfo.ScriptName -Leaf))"
+    # A script's line number helps only when the script is at fault, not the rules file.
+    $where = if (-not $badRules) { " (line $($_.InvocationInfo.ScriptLineNumber) of $(Split-Path $_.InvocationInfo.ScriptName -Leaf))" }
+    $html = New-Report @() "$($_.Exception.Message)$where"
 }
 try {
     $file = Save-Report $html $keep
